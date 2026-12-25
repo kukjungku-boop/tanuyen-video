@@ -1,0 +1,43 @@
+# 형님 영상 자동 변환: upload 폴더에 영상을 올리면 H.264 mp4로 바꿔 v 폴더에 넣고 원본은 지움
+name: convert-videos
+on:
+  push:
+    paths: ['upload/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: convert
+  cancel-in-progress: false
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ffmpeg 설치
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: H.264 변환
+        shell: bash
+        run: |
+          mkdir -p v
+          shopt -s nullglob nocaseglob
+          n=0
+          for f in upload/*.mp4 upload/*.mov upload/*.webm upload/*.mkv upload/*.m4v upload/*.avi; do
+            b=$(basename "$f"); b="${b%.*}"; b="${b// /_}"
+            out="v/$b.mp4"; tmp="v/.tmp_$b.mp4"
+            if ffmpeg -nostdin -v error -y -i "$f" \
+                -vf "scale='if(gt(iw,854),854,-2)':-2,fps=30,format=yuv420p" \
+                -c:v libx264 -profile:v high -level 4.0 -preset slow -crf 30 \
+                -c:a aac -b:a 96k -ac 2 -movflags +faststart "$tmp"; then
+              mv "$tmp" "$out"; rm -f "$f"; n=$((n+1)); echo "OK  $f -> $out"
+            else
+              rm -f "$tmp"; echo "FAIL $f"
+            fi
+          done
+          echo "converted=$n"
+      - name: 결과 저장
+        run: |
+          git config user.name "video-bot"
+          git config user.email "video-bot@users.noreply.github.com"
+          git add -A .
+          git diff --cached --quiet || (git commit -m "영상 자동 변환" && git pull --rebase && git push)
